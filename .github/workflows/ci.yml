@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ─── 1. Detect which packages changed ───
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      utils: ${{ steps.filter.outputs.utils }}
+      ui: ${{ steps.filter.outputs.ui }}
+      web: ${{ steps.filter.outputs.web }}
+      admin: ${{ steps.filter.outputs.admin }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            utils:
+              - 'packages/utils/**'
+            ui:
+              - 'packages/ui/**'
+            web:
+              - 'apps/web/**'
+            admin:
+              - 'apps/admin/**'
+
+  # ─── 2. Build with npm cache ───
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'            # <-- caches ~/.npm automatically
+
+      - run: npm ci
+      - run: npm run build
+
+  # ─── 3. Test only changed packages ───
+  test-utils:
+    needs: [detect-changes, build]
+    if: needs.detect-changes.outputs.utils == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - run: npm test --workspace @packages/utils
+
+  test-ui:
+    needs: [detect-changes, build]
+    if: needs.detect-changes.outputs.ui == 'true' || needs.detect-changes.outputs.utils == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - run: npm test --workspace @packages/ui
+
+  # ─── 4. Docker build (only if web or its deps changed) ───
+  docker:
+    needs: [detect-changes, build]
+    if: |
+      needs.detect-changes.outputs.web == 'true' ||
+      needs.detect-changes.outputs.ui == 'true' ||
+      needs.detect-changes.outputs.utils == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image (with layer cache)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          tags: web-app:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ─── 5. Version bump (on main push only) ───
+  version:
+    needs: [build]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2           # need HEAD~1 for diff
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Bump changed package versions
+        run: bash scripts/bump-version.sh patch HEAD~1
+
+      - name: Commit version bumps
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && echo "No version changes" && exit 0
+          git commit -m "chore: bump versions [skip ci]"
+          git push

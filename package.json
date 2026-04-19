@@ -1,0 +1,18 @@
+{
+  "name": "npm-monorepo-with-version-example",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "npm test --workspaces --if-present",
+    "detect-changes": "bash scripts/detect-changes.sh",
+    "bump": "bash scripts/bump-version.sh"
+  },
+  "devDependencies": {
+    "typescript": "^5.2.0"
+  }
+}

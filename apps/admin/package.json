@@ -1,0 +1,10 @@
+{
+  "name": "@apps/admin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/index.js"
+  }
+}
