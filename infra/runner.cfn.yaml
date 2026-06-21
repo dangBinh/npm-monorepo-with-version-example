@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: GitHub Actions self-hosted runner on EC2 for npm-monorepo CI testing.
+
+Parameters:
+  GitHubRepo:
+    Type: String
+    Description: GitHub repository in owner/repo form.
+    AllowedPattern: "^[^/]+/[^/]+$"
+  RunnerRegistrationToken:
+    Type: String
+    Description: Short-lived registration token from POST /repos/{owner}/{repo}/actions/runners/registration-token. Expires in 1 hour.
+    NoEcho: true
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+  RunnerLabel:
+    Type: String
+    Default: cfn-runner
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64
+
+Resources:
+  RunnerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  RunnerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref RunnerRole]
+
+  RunnerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Outbound-only SG for GitHub Actions self-hosted runner.
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: All outbound
+      SecurityGroupIngress: []   # no inbound
+
+  RunnerInstance:
+    Type: AWS::EC2::Instance
+    CreationPolicy:
+      ResourceSignal:
+        Timeout: PT15M
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref RunnerInstanceProfile
+      SecurityGroupIds: [!Ref RunnerSecurityGroup]
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-runner" }
+        - { Key: Purpose, Value: gha-self-hosted-runner }
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf update -y
+          dnf install -y nodejs git docker libicu jq tar gzip aws-cfn-bootstrap
+          systemctl enable --now docker
+          usermod -aG docker ec2-user
+
+          RUNNER_VERSION="2.319.1"
+          RUNNER_TARBALL="actions-runner-linux-x64-${!RUNNER_VERSION}.tar.gz"
+          RUNNER_URL="https://github.com/actions/runner/releases/download/v${!RUNNER_VERSION}/${!RUNNER_TARBALL}"
+
+          sudo -u ec2-user bash <<EOF
+          set -euxo pipefail
+          mkdir -p /home/ec2-user/actions-runner
+          cd /home/ec2-user/actions-runner
+          curl -fsSL -o runner.tar.gz "${!RUNNER_URL}"
+          tar xzf runner.tar.gz
+          ./config.sh --url "https://github.com/${GitHubRepo}" \
+            --token "${RunnerRegistrationToken}" \
+            --labels "${RunnerLabel},linux,x64" \
+            --name "cfn-$(hostname)" \
+            --unattended --replace
+          EOF
+
+          cd /home/ec2-user/actions-runner
+          ./svc.sh install ec2-user
+          ./svc.sh start
+
+          /opt/aws/bin/cfn-signal -e $? \
+            --stack ${AWS::StackName} \
+            --resource RunnerInstance \
+            --region ${AWS::Region}
+
+Outputs:
+  InstanceId:
+    Value: !Ref RunnerInstance
+  SsmConnectCommand:
+    Value: !Sub "aws ssm start-session --target ${RunnerInstance} --region ${AWS::Region}"
+  RunnerLabel:
+    Value: !Ref RunnerLabel
