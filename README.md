@@ -71,3 +71,5 @@ npm run build
 npm test                              # run all tests
 npm test --workspace @packages/utils  # test one package
 ```
+
+<!-- ci-test 2026-06-27T11:41:45Z -->

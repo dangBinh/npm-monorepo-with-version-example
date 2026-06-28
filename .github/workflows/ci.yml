@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  # ─── 1. Detect which packages changed ───
+  # 1. Detect which packages changed
   detect-changes:
     runs-on: ubuntu-latest
     outputs:
@@ -34,7 +34,7 @@ jobs:
             admin:
               - 'apps/admin/**'
 
-  # ─── 2. Build with npm cache ───
+  # 2. Build with npm cache
   build:
     runs-on: ubuntu-latest
     steps:
@@ -48,7 +48,7 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-  # ─── 3. Test only changed packages ───
+  # 3. Test only changed packages
   test-utils:
     needs: [detect-changes, build]
     if: needs.detect-changes.outputs.utils == 'true'
@@ -77,7 +77,7 @@ jobs:
       - run: npm run build
       - run: npm test --workspace @packages/ui
 
-  # ─── 4. Docker build (only if web or its deps changed) ───
+  # 4. Docker build (only if web or its deps changed)
   docker:
     needs: [detect-changes, build]
     if: |
@@ -100,7 +100,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # ─── 5. Version bump (on main push only) ───
+  # 5. Version bump (on main push only)
   version:
     needs: [build]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
